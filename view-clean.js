@@ -79,6 +79,7 @@ export function openCleanPanel() {
 export function closeCleanPanel() {
   c.open = false;
   $('#t-clean').classList.add('hidden');
+  ctx.onClose();
 }
 
 /* ---------------- 数据 ---------------- */

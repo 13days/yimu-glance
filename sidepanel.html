@@ -4,11 +4,17 @@
   <meta charset="utf-8">
   <title>一目</title>
   <link rel="stylesheet" href="sidepanel.css">
+  <link rel="stylesheet" href="journal.css">
+  <link rel="stylesheet" href="glass.css">
 </head>
 <body>
   <header>
     <div class="topbar">
-      <span class="brand" id="brand" title="双击改名 ✧">一目</span>
+      <div class="brand-block" id="panel-brand">
+        <span class="journal-kicker" aria-hidden="true">GLANCE &nbsp;/&nbsp; TAB JOURNAL</span>
+        <span class="brand" id="brand" title="双击改名 ✧">一目</span>
+      </div>
+      <img class="journal-art" src="icons/journal.svg" alt="">
       <button class="tool" id="t-compact" title="收缩为图标模式 / 恢复完整列表">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
           <rect x="1.8" y="2.3" width="12.4" height="11.4" rx="1.5"/>
@@ -21,8 +27,31 @@
         <button id="nav-recent" class="seg-btn">最近</button>
         <button id="nav-coll" class="seg-btn">收藏</button>
       </nav>
+      <label class="theme-picker" title="外观主题">
+        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+          <path d="M17.8 9.2c0 2.4-1.6 3.7-3.5 3.7h-1.5c-1.1 0-1.5.9-1.1 1.8.8 1.8-.3 3.1-2.2 3.1a7.7 7.7 0 1 1 8.3-8.6Z"/>
+          <g fill="currentColor" stroke="none"><circle cx="6" cy="9" r="1.1"/><circle cx="9" cy="6" r="1.1"/><circle cx="13" cy="6.8" r="1.1"/></g>
+        </svg>
+        <select id="theme" aria-label="外观主题">
+          <option value="system">跟随系统</option>
+          <option value="light">经典浅色</option>
+          <option value="glass">液态玻璃</option>
+          <option value="sketch">糖果手帐</option>
+          <option value="midnight">午夜手帐（暗黑）</option>
+        </select>
+      </label>
+      <button class="tool" id="header-search" title="搜索（/）" aria-label="搜索" aria-controls="panel-search" aria-expanded="false">
+        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <circle cx="6.8" cy="6.8" r="4.3"/><path d="m10 10 3.7 3.7"/>
+        </svg>
+      </button>
+      <button class="tool" id="header-fold" title="向上收起顶部" aria-label="向上收起顶部" aria-expanded="true" aria-controls="panel-brand panel-search">
+        <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3h10M4 10.5l4-4 4 4"/>
+        </svg>
+      </button>
     </div>
-    <div class="searchwrap">
+    <div class="searchwrap" id="panel-search">
       <input id="search" type="search" placeholder="搜索：备注 / 标题 / 链接 / 内容 · 粘贴链接可直接打开" autocomplete="off" spellcheck="false">
       <div id="open-hint" class="open-hint hidden"></div>
     </div>
@@ -162,6 +191,14 @@
     <main id="c-list" class="tree"></main>
   </section>
 
+  <dialog id="batch-save-confirm" aria-labelledby="batch-save-title" aria-describedby="batch-save-scope">
+    <strong id="batch-save-title">批量收藏？</strong>
+    <p id="batch-save-scope"></p>
+    <form method="dialog" class="batchbar">
+      <button value="cancel" autofocus>取消</button>
+      <button value="save" class="primary">确认收藏</button>
+    </form>
+  </dialog>
   <div id="toast" class="hidden"></div>
   <input type="file" id="file-import" accept="application/json" hidden>
   <script type="module" src="sidepanel.js"></script>

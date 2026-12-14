@@ -1,6 +1,7 @@
 /* IDE（VS Code 资源管理器）风格 */
 
 :root {
+  color-scheme: light;
   --bg: #f6f6f6;
   --panel: #ffffff;
   --row-hover: #e9e9e9;
@@ -20,7 +21,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:where(:not([data-theme]), [data-theme="system"]) {
+    color-scheme: dark;
     --bg: #1e1e1e;
     --panel: #252526;
     --row-hover: #2a2d2e;
@@ -69,16 +71,16 @@ header {
   justify-content: space-between;
 }
 
+.brand-block { flex: 1; min-width: 0; margin-right: 8px; }
+.journal-kicker, .journal-art { display: none; }
 .brand {
+  display: block;
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-right: 8px;
   background: linear-gradient(90deg, #ff7ac6, #a78bfa, #4daafc, #ff7ac6);
   background-size: 300% 100%;
   -webkit-background-clip: text;
@@ -136,6 +138,42 @@ header {
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.theme-picker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 26px;
+  margin-left: 5px;
+  border-radius: 6px;
+  color: var(--dim);
+}
+.theme-picker:hover { color: var(--text); background: var(--row-hover); }
+.theme-picker:focus-within { outline: 2px solid var(--row-kb); outline-offset: 1px; }
+.theme-picker svg { width: 17px; height: 17px; }
+.theme-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+#header-search { display: none; }
+header.header-collapsed { padding: 3px 8px; }
+header.header-collapsed::before { display: none; }
+.header-collapsed .topbar { display: flex; gap: 4px; }
+.header-collapsed :is(.brand-block, .journal-art, #t-compact, .theme-picker),
+.header-collapsed:not(.search-open) .searchwrap { display: none; }
+.header-collapsed .seg { margin-right: auto; }
+.header-collapsed #header-fold svg { transform: rotate(180deg); }
+.header-collapsed #header-search { display: inline-flex; position: relative; }
+.header-collapsed:has(#search:not(:placeholder-shown)) #header-search::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 #search {
@@ -212,7 +250,7 @@ header {
 .tool.on { background: var(--accent-weak); color: var(--accent); }
 .tool.labeled { width: auto; padding: 0 9px; font-size: 12px; color: var(--accent); font-weight: 600; }
 .tool.warn { width: auto; padding: 0 8px; color: var(--warn); background: var(--warn-weak); font-size: 11.5px; }
-.tool.warn.danger { color: #fff; background: var(--danger); }
+.tool.warn.danger { color: var(--on-danger, #fff); background: var(--danger); }
 .tool.nav { width: 22px; }
 .tool:disabled { opacity: 0.32; cursor: default; }
 .tool:disabled:hover { background: transparent; color: var(--dim); }
@@ -409,7 +447,7 @@ mark {
   width: auto;
   padding: 0 7px;
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger, #fff);
   font-size: 10.5px;
 }
 
@@ -508,7 +546,7 @@ mark {
 .edit-form .form-btns button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
 }
 
 /* ---------- 清理不常用标签页：覆盖在目录树上的确认面板 ---------- */
@@ -604,11 +642,11 @@ mark {
 }
 .batchbar button:hover { border-color: var(--accent); color: var(--accent); }
 .batchbar select { max-width: 92px; }
-.batchbar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.batchbar button.primary:hover { color: #fff; filter: brightness(1.08); }
+.batchbar button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
+.batchbar button.primary:hover { color: var(--on-accent, #fff); filter: brightness(1.08); }
 .batchbar button:disabled { opacity: 0.45; cursor: default; filter: none; }
 .batchbar button:disabled:hover { border-color: var(--border); color: inherit; }
-.batchbar button.primary:disabled:hover { color: #fff; }
+.batchbar button.primary:disabled:hover { color: var(--on-accent, #fff); }
 
 /* ---------- 右键菜单 ---------- */
 
@@ -676,6 +714,17 @@ mark {
 }
 .empty-icon { font-size: 32px; margin-bottom: 8px; }
 .empty .hint { font-size: 11.5px; opacity: 0.8; }
+
+#batch-save-confirm {
+  max-width: min(320px, 90vw);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+#batch-save-confirm .batchbar { justify-content: flex-end; padding: 10px 0 0; }
+#batch-save-confirm::backdrop { background: rgb(0 0 0 / 35%); }
 
 #toast {
   position: fixed;

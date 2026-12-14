@@ -10,7 +10,7 @@ import {
   $, esc, tokensOf, highlight, prettyUrl, normHost, faviconOf,
   toast, showMenu, matchFields, snippetOf, copyText, grabPageContent, FIELD_LABEL,
 } from './ui-common.js';
-import { initCleanPanel, openCleanPanel, renderClean } from './view-clean.js';
+import { initCleanPanel, isCleanOpen, openCleanPanel, renderClean } from './view-clean.js';
 
 const GROUP_COLORS = {
   grey: '#8b8e94', blue: '#4285f4', red: '#ea4335', yellow: '#f5b400',
@@ -44,9 +44,18 @@ const t = {
 };
 
 let refreshTimer = null;
+let lastLocated = null;
+let pendingLocateId = null;
+let listActivationId = null;
+let lastTreeHTML = null;
+let refreshSequence = 0;
+let appliedRefresh = 0;
 function scheduleRefresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(refresh, 120);
+  if (refreshTimer !== null) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    refresh();
+  }, 120);
 }
 
 export async function initTabsView() {
@@ -65,19 +74,45 @@ export async function initTabsView() {
     aliases: () => t.aliases,
     keep: () => t.keep,
     lastActive: () => t.lastActive,
+    onClose: render,
   });
   const events = [
-    chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onUpdated,
-    chrome.tabs.onMoved, chrome.tabs.onActivated, chrome.tabs.onAttached,
+    chrome.tabs.onCreated, chrome.tabs.onRemoved,
+    chrome.tabs.onMoved, chrome.tabs.onAttached,
     chrome.tabs.onDetached, chrome.tabs.onReplaced,
     chrome.tabGroups.onCreated, chrome.tabGroups.onUpdated,
     chrome.tabGroups.onRemoved, chrome.tabGroups.onMoved,
-    chrome.windows.onCreated, chrome.windows.onRemoved, chrome.windows.onFocusChanged,
+    chrome.windows.onCreated, chrome.windows.onRemoved,
   ];
   for (const ev of events) ev.addListener(scheduleRefresh);
+  chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+    if (windowId === t.currentWindowId) pendingLocateId = tabId;
+    scheduleRefresh();
+  });
+  chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+    if (tab.windowId === t.currentWindowId && tab.active && change.status === 'loading') pendingLocateId = tabId;
+    scheduleRefresh();
+  });
+  chrome.windows.onFocusChanged.addListener(windowId => {
+    if (windowId === t.currentWindowId) lastLocated = null;
+    scheduleRefresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      lastLocated = null;
+      scheduleRefresh();
+    }
+  });
+  const list = $('#t-list');
+  $('#search').addEventListener('blur', scheduleRefresh);
+  let wasVisible = list.clientWidth > 0 && list.clientHeight > 0;
+  new ResizeObserver(([entry]) => {
+    const visible = entry.contentRect.width > 0 && entry.contentRect.height > 0;
+    if (visible && !wasVisible && !$('#search').value) lastLocated = null;
+    if (visible && (!wasVisible || pendingLocateId !== null || !lastLocated)) scheduleRefresh();
+    wasVisible = visible;
+  }).observe(list);
   await refresh();
-  // 打开侧边栏时自动定位到当前标签页
-  await locateActiveTab({ flash: false, smooth: false, silent: true });
 }
 
 export function setTabsQuery(q) {
@@ -128,7 +163,8 @@ export async function navigateTabs(dir) {
 
 /* ---------------- 数据 ---------------- */
 
-async function refresh() {
+async function refresh({ forceLocate = false } = {}) {
+  const sequence = ++refreshSequence;
   const [wins, groups, cur, aliases, pgroups, keep, coll] = await Promise.all([
     chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }),
     chrome.tabGroups.query({}),
@@ -138,6 +174,11 @@ async function refresh() {
     loadKeep(),
     loadData(),
   ]);
+  if (sequence < appliedRefresh) {
+    if (forceLocate) render({ forceLocate });
+    return;
+  }
+  appliedRefresh = sequence;
   t.savedNorms = new Set(coll.links.map((l) => l.normUrl || normalizeUrl(l.url)));
   t.currentWindowId = cur?.id ?? null;
   wins.sort((a, b) => (b.id === t.currentWindowId) - (a.id === t.currentWindowId));
@@ -186,7 +227,7 @@ async function refresh() {
   // 正在行内输入（起小名 / 组重命名）时不打断
   const ae = document.activeElement;
   if (ae && ae.closest && ae.closest('#t-list') && ae.tagName === 'INPUT') return;
-  render();
+  render({ forceLocate });
 }
 
 function allTabs() {
@@ -233,7 +274,18 @@ function dupMap() {
 
 /* ---------------- 渲染 ---------------- */
 
-function render() {
+function rowIsVisible(row, list) {
+  if (!row) return false;
+  const bounds = row.getBoundingClientRect();
+  const viewport = list.getBoundingClientRect();
+  return bounds.height > 0 && bounds.top >= viewport.top - 1 && bounds.bottom <= viewport.bottom + 1;
+}
+
+function render({ forceLocate = false } = {}) {
+  const list = $('#t-list');
+  const target = prepareLocate(forceLocate);
+  const keepInView = !target && !t.query && !t.selectMode && !isCleanOpen() &&
+    rowIsVisible(list.querySelector('.tab-row.active.kb'), list);
   const tokens = tokensOf(t.query);
   const dups = dupMap();
   const all = allTabs();
@@ -258,7 +310,18 @@ function render() {
     ? `匹配 ${shown} / ${all.length} 个标签页`
     : `${t.windows.length} 窗口 · ${all.length} 标签页`;
 
-  $('#t-list').innerHTML = parts.join('') || `<div class="empty"><p>${tokens.length ? '没有匹配的标签页' : '没有打开的窗口'}</p></div>`;
+  const treeHTML = parts.join('') || `<div class="empty"><p>${tokens.length ? '没有匹配的标签页' : '没有打开的窗口'}</p></div>`;
+  if (treeHTML !== lastTreeHTML) {
+    list.innerHTML = treeHTML;
+    lastTreeHTML = treeHTML;
+  }
+  const activeWindows = new Map(all.filter(tab => tab.active).map(tab => [tab.id, tab.windowId]));
+  for (const row of list.querySelectorAll('.tab-row[data-key]')) {
+    const windowId = activeWindows.get(Number(row.dataset.tab));
+    row.classList.toggle('active', windowId === t.currentWindowId);
+    row.classList.toggle('semi', windowId != null && windowId !== t.currentWindowId);
+  }
+  list.querySelector('.flash:not(.active)')?.classList.remove('flash');
 
   const kbEl = t.kb && document.querySelector(`#t-list .row[data-key="${CSS.escape(t.kb)}"]`);
   if (kbEl) kbEl.classList.add('kb');
@@ -273,6 +336,24 @@ function render() {
   }
   renderBatchBar();
   renderClean();
+  if (target) {
+    const row = document.querySelector(`#t-list .row[data-tab="${target.id}"]`);
+    if (!target.fromList && !row?.offsetHeight) return;
+    if (row) setKb(row, null);
+    if (forceLocate || (!target.fromList && !rowIsVisible(row, list))) {
+      row.scrollIntoView({ block: forceLocate ? 'center' : 'nearest', behavior: 'instant' });
+      if (!rowIsVisible(row, list)) return;
+    }
+    lastLocated = target;
+    if (listActivationId === target.id) listActivationId = null;
+    if (pendingLocateId === target.id) pendingLocateId = null;
+    if (forceLocate) {
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 1600);
+    }
+  } else if (keepInView && kbEl?.classList.contains('active') && !rowIsVisible(kbEl, list)) {
+    kbEl.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
 }
 
 function windowHTML(win, wi, tokens, dups, addShown) {
@@ -432,7 +513,6 @@ function tabRowHTML(tab, tokens, m, dups, depth) {
     ? '<button class="mini ind" data-tact="mute" title="取消静音">🔇</button>'
     : tab.audible ? '<button class="mini ind" data-tact="mute" title="静音">🔊</button>' : '';
   const aliasHtml = alias ? `<span class="alias">${highlight(alias, tokens)}</span>` : '';
-  const activeCls = tab.active ? (tab.windowId === t.currentWindowId ? 'active' : 'semi') : '';
 
   let extra = '';
   if (tokens.length && (m.matchedFields.has('url') || m.matchedFields.has('content'))) {
@@ -442,7 +522,7 @@ function tabRowHTML(tab, tokens, m, dups, depth) {
   }
 
   return `
-  <div class="row tab-row depth${depth} ${activeCls} ${t.selected.has(tab.id) ? 'selected' : ''}"
+  <div class="row tab-row depth${depth} ${t.selected.has(tab.id) ? 'selected' : ''}"
        data-key="tab-${tab.id}" data-tab="${tab.id}" draggable="true" title="${esc(url)}">
     ${check}
     <img class="fav" src="${esc(favOf(tab))}" alt="">
@@ -473,41 +553,50 @@ function renderBatchBar() {
 /* ---------------- 动作 ---------------- */
 
 // 定位当前标签页（IDE 的「在目录树中显示」）：清搜索、展开所在窗口/分组、滚动高亮
-async function locateActiveTab({ flash = true, smooth = true, silent = false } = {}) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+function prepareLocate(force) {
+  const tab = t.windows.find(win => win.id === t.currentWindowId)?.tabs?.find(item => item.active);
   if (!tab) {
-    if (!silent) toast('没有活动的标签页');
-    return;
+    if (force) toast('没有活动的标签页');
+    return null;
   }
-  if (t.query) {
-    t.query = '';
-    const search = $('#search');
-    if (search) search.value = '';
+  const url = urlOf(tab);
+  const groupId = tab.groupId === -1 ? memberGid(tab) : tab.groupId;
+  const fromList = !force && tab.id === listActivationId;
+  if (!$('#t-list').clientHeight || !$('#t-list').clientWidth) return null;
+  if (!force) {
+    if (!fromList && pendingLocateId !== tab.id && lastLocated?.id === tab.id && lastLocated.url === url &&
+        lastLocated.windowId === tab.windowId && lastLocated.groupId === groupId) return null;
+    if ($('#view-tabs').classList.contains('hidden') || isCleanOpen() || t.selectMode ||
+        t.editAliasTab != null || t.editGroup != null || t.editPGroup != null) return null;
+    if (document.hasFocus() && document.activeElement === $('#search') && $('#search').value) return null;
   }
+  const target = { id: tab.id, windowId: tab.windowId, url, groupId, fromList };
+  if (fromList) return target;
+  t.query = '';
+  $('#search').value = '';
+  $('#open-hint').classList.add('hidden');
   t.wcollapsed.delete(tab.windowId);
-  const pgid = memberGid(tab);
-  if (pgid) t.pgCollapsed.delete(pgid);
-  const g = tab.groupId !== -1 ? t.groups.get(tab.groupId) : null;
-  if (g?.collapsed) await chrome.tabGroups.update(g.id, { collapsed: false }).catch(() => {});
-  await refresh();
-  const row = document.querySelector(`#t-list .row[data-tab="${tab.id}"]`);
-  if (!row) {
-    if (!silent) toast('没有找到当前标签页');
-    return;
+  if (tab.groupId === -1) t.pgCollapsed.delete(memberGid(tab));
+  const group = t.groups.get(tab.groupId);
+  if (group?.collapsed) {
+    group.collapsed = false;
+    chrome.tabGroups.update(group.id, { collapsed: false }).catch(scheduleRefresh);
   }
-  setKb(row);
-  row.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'center' });
-  if (flash) {
-    row.classList.add('flash');
-    setTimeout(() => row.classList.remove('flash'), 1600);
-  }
+  return target;
 }
 
 async function activateTab(id) {
   const tab = findTab(id);
   if (!tab) return;
-  await chrome.tabs.update(id, { active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
+  listActivationId = tab.windowId === t.currentWindowId ? id : null;
+  try {
+    await chrome.tabs.update(id, { active: true });
+    if (tab.windowId !== t.currentWindowId) await chrome.windows.update(tab.windowId, { focused: true });
+  } catch {
+    if (listActivationId === id) listActivationId = null;
+    toast('无法切换到这个标签页');
+  }
+  scheduleRefresh();
 }
 
 async function saveTabToCollection(tab, { silent = false } = {}) {
@@ -530,7 +619,14 @@ async function saveTabToCollection(tab, { silent = false } = {}) {
   return result;
 }
 
-async function saveTabsBatch(tabs) {
+async function saveTabsBatch(tabs, scope) {
+  const dialog = $('#batch-save-confirm');
+  if (!tabs.length || dialog.open) return;
+  $('#batch-save-scope').textContent = `将收藏${scope}中的 ${tabs.length} 个标签页。已有链接不会重复添加。`;
+  dialog.returnValue = '';
+  const choice = new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+  dialog.showModal();
+  if (await choice !== 'save') return;
   let added = 0, dup = 0, skip = 0;
   for (const tab of tabs) {
     const r = await saveTabToCollection(tab, { silent: true });
@@ -678,7 +774,7 @@ async function handlePGroupAction(act, gid, rowEl) {
       await commitPGroups();
       break;
     }
-    case 'save-all': await saveTabsBatch(pgMemberTabs(gid)); break;
+    case 'save-all': await saveTabsBatch(pgMemberTabs(gid), '整个分组'); break;
     case 'ungroup': {
       for (const [k, v] of Object.entries(t.pgroups.assign)) if (v === gid) delete t.pgroups.assign[k];
       for (const [k, v] of Object.entries(t.pgroups.tabs || {})) if (v === gid) delete t.pgroups.tabs[k];
@@ -856,7 +952,7 @@ async function handleGroupAction(act, gid, rowEl) {
     }
     case 'save-all': {
       const tabs = await chrome.tabs.query({ groupId: gid });
-      await saveTabsBatch(tabs);
+      await saveTabsBatch(tabs, '整个分组');
       break;
     }
     case 'ungroup': {
@@ -877,7 +973,7 @@ async function handleWindowAction(act, wid) {
     case 'newtab': await chrome.tabs.create({ windowId: wid }); break;
     case 'save': {
       const win = t.windows.find((w) => w.id === wid);
-      if (win) await saveTabsBatch(win.tabs || []);
+      if (win) await saveTabsBatch(win.tabs || [], '整个窗口');
       break;
     }
     case 'ungroup-win': {
@@ -943,7 +1039,7 @@ function bindToolbar() {
     }
   });
 
-  $('#t-locate').addEventListener('click', () => locateActiveTab());
+  $('#t-locate').addEventListener('click', () => refresh({ forceLocate: true }));
   $('#t-back').addEventListener('click', () => navigateTabs(-1));
   $('#t-fwd').addEventListener('click', () => navigateTabs(1));
   $('#t-cleanup').addEventListener('click', async () => {
@@ -1012,7 +1108,7 @@ function bindToolbar() {
         t.selected.clear();
         break;
       case 'save':
-        await saveTabsBatch(ids.map(findTab).filter(Boolean));
+        await saveTabsBatch(ids.map(findTab).filter(Boolean), '所选范围');
         break;
       case 'window': {
         if (!ids.length) break;
@@ -1061,7 +1157,7 @@ function bindList() {
   list.addEventListener('click', async (e) => {
     const row = e.target.closest('.row');
     if (!row) return;
-    setKb(row);
+    setKb(row, null);
 
     if (e.target.classList.contains('t-check')) {
       const id = Number(row.dataset.tab);
@@ -1315,12 +1411,12 @@ function showWinMenu(e, wid) {
 
 /* ------- 键盘导航：↑↓ 移动 / Enter 打开 / Del 关闭 / F2 起小名 ------- */
 
-function setKb(row) {
+function setKb(row, scrollOptions = { block: 'nearest' }) {
   document.querySelector('#t-list .row.kb')?.classList.remove('kb');
   if (!row?.dataset.key) { t.kb = null; return; }
   t.kb = row.dataset.key;
   row.classList.add('kb');
-  row.scrollIntoView({ block: 'nearest' });
+  if (scrollOptions) row.scrollIntoView(scrollOptions);
 }
 
 function onTreeKey(e) {

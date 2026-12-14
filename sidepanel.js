@@ -1,7 +1,7 @@
 // 入口：视图切换 + 全局搜索分发 + 存储变更广播
 
 import { $, closeMenu, toast } from './ui-common.js';
-import { STORAGE_KEY, ALIAS_KEY, VISITS_KEY, KEEP_KEY, loadSettings, saveSettings } from './shared.js';
+import { STORAGE_KEY, ALIAS_KEY, VISITS_KEY, KEEP_KEY, SETTINGS_KEY, loadSettings, saveSettings } from './shared.js';
 import { initTabsView, setTabsQuery, onAliasChanged, onKeepChanged, navigateTabs } from './view-tabs.js';
 import { initCollectionView, setCollectionQuery, onCollectionStorageChanged } from './view-collection.js';
 import { initRecentView, setRecentQuery, onRecentAliasChanged, onVisitsChanged } from './view-recent.js';
@@ -12,6 +12,52 @@ const searchEl = $('#search');
 init();
 
 async function init() {
+  const picker = $('#theme');
+  const header = $('header');
+  const foldButton = $('#header-fold');
+  const searchButton = $('#header-search');
+  function showFoldedSearch(open) {
+    header.classList.toggle('search-open', open);
+    searchButton.setAttribute('aria-expanded', String(open));
+  }
+  function focusSearch() {
+    if (header.classList.contains('header-collapsed')) showFoldedSearch(true);
+    searchEl.focus();
+    searchEl.select();
+  }
+  function applyHeaderCollapsed(collapsed) {
+    if (collapsed === header.classList.contains('header-collapsed')) return;
+    header.classList.toggle('header-collapsed', collapsed);
+    showFoldedSearch(false);
+    foldButton.setAttribute('aria-expanded', String(!collapsed));
+    foldButton.title = collapsed ? '展开顶部' : '向上收起顶部';
+    foldButton.setAttribute('aria-label', foldButton.title);
+  }
+  foldButton.addEventListener('click', () => {
+    const collapsed = !header.classList.contains('header-collapsed');
+    applyHeaderCollapsed(collapsed);
+    saveSettings({ headerCollapsed: collapsed }).catch(() => toast('未能保存顶部收起状态'));
+  });
+  searchButton.addEventListener('click', () => {
+    if (header.classList.contains('search-open')) showFoldedSearch(false);
+    else focusSearch();
+  });
+  function applyTheme(theme) {
+    picker.value = theme || 'system';
+    if (picker.selectedIndex < 0) picker.value = 'system';
+    document.documentElement.dataset.theme = picker.value;
+    picker.parentElement.title = `外观主题：${picker.selectedOptions[0].textContent}`;
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes[SETTINGS_KEY]) return;
+    const settings = changes[SETTINGS_KEY].newValue || {};
+    applyTheme(settings.theme);
+    applyHeaderCollapsed(settings.headerCollapsed === true);
+  });
+  picker.addEventListener('change', () => {
+    applyTheme(picker.value);
+    saveSettings({ theme: picker.value }).catch(() => toast('未能保存外观，下次打开后请重新选择'));
+  });
   $('#nav-tabs').addEventListener('click', () => switchView('tabs'));
   $('#nav-recent').addEventListener('click', () => switchView('recent'));
   $('#nav-coll').addEventListener('click', () => switchView('coll'));
@@ -28,6 +74,10 @@ async function init() {
       searchEl.value = '';
       updateOpenHint();
       dispatchQuery('');
+      if (header.classList.contains('search-open')) {
+        showFoldedSearch(false);
+        searchButton.focus();
+      }
     } else if (e.key === 'Enter') {
       const url = urlFromInput(searchEl.value);
       if (url) {
@@ -47,21 +97,20 @@ async function init() {
   // IDE 习惯：/ 或 Cmd/Ctrl+F 聚焦搜索；Alt+← / Alt+→ 按访问顺序跨标签页后退 / 前进
   document.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
-    if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey) {
+    if ((e.key === '/' && !typing && !e.metaKey && !e.ctrlKey)
+      || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f')) {
       e.preventDefault();
-      searchEl.focus();
-      searchEl.select();
-    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-      e.preventDefault();
-      searchEl.focus();
-      searchEl.select();
+      focusSearch();
     } else if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !typing) {
       e.preventDefault();
       navigateTabs(e.key === 'ArrowLeft' ? -1 : 1);
     }
   });
 
-  await Promise.all([initTabsView(), initCollectionView(), initRecentView(), initBrand()]);
+  const settings = await loadSettings();
+  applyTheme(settings.theme);
+  applyHeaderCollapsed(settings.headerCollapsed === true);
+  await Promise.all([initTabsView(), initCollectionView(), initRecentView(), initBrand(settings)]);
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
@@ -154,8 +203,7 @@ let cycleTimer;
 let showTagline = false;
 let tagIdx = -1;
 
-async function initBrand() {
-  const s = await loadSettings();
+function initBrand(s) {
   applyBrand(s.brandName || '一目');
   const b = $('#brand');
   b.addEventListener('dblclick', startBrandEdit);
