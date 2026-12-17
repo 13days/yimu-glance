@@ -111,7 +111,6 @@
     color: var(--text);
     font: 800 23px/30px ui-rounded, "Yuanti SC", "Microsoft YaHei", sans-serif;
   }
-  & .brand.plain { font-family: inherit; font-size: 12px; font-weight: 600; }
   & .journal-art { display: block; justify-self: end; width: 108px; height: 47px; pointer-events: none; }
   & .seg { grid-area: 2 / 1; justify-self: start; gap: 4px; padding: 0; background: none; }
   & .seg-btn, & #t-compact, & .theme-picker {

@@ -92,6 +92,7 @@ header {
 
 .brand-input {
   width: 96px;
+  max-width: 100%;
   border: 1px solid var(--accent);
   border-radius: 5px;
   font-size: 12.5px;
@@ -103,18 +104,18 @@ header {
   font-family: inherit;
 }
 
-/* 字标走马灯：自定义名与语录同位轮播；语录用普通灰色，渐变只留给名字 */
-.brand.plain {
-  background: none;
-  color: var(--dim);
-  animation: none;
-  font-weight: 500;
-  font-size: 12px;
+@media (max-width: 355px) {
+  :where([data-theme="system"], [data-theme="light"], [data-theme="glass"]) .topbar .seg-btn { padding-inline: 5px; }
 }
-.brand.roll { animation: roll-in 0.45s ease; }
-@keyframes roll-in {
-  from { transform: translateY(10px); opacity: 0; }
-  to { transform: none; opacity: 1; }
+
+@media (max-width: 325px) {
+  :where([data-theme="system"], [data-theme="light"], [data-theme="glass"]) {
+    & header:not(.header-collapsed) { padding-inline: 5px; }
+    & .topbar .brand-block { margin-right: 3px; }
+    & .topbar .theme-picker { margin-left: 0; }
+    & .topbar .brand-block::before { display: none; }
+    & .topbar .seg-btn { padding-inline: 3px; }
+  }
 }
 
 .seg {

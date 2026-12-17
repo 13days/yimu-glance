@@ -8,6 +8,7 @@ import { initRecentView, setRecentQuery, onRecentAliasChanged, onVisitsChanged }
 
 let view = 'tabs';
 const searchEl = $('#search');
+const defaultBrand = $('#brand').textContent;
 
 init();
 
@@ -180,90 +181,20 @@ async function openFromSearch(url) {
   toast('已在新标签页打开');
 }
 
-/* ------- 字标（双击自定义改名）+ 二次元走马灯 ------- */
-
-const TAGLINES = [
-  '标签整理魔法・发动！✧(≖ ◡ ≖✿)',
-  '今天也要元气满满地清理重复标签哦～',
-  '窗口千千万，一目全看穿 (๑•̀ㅂ•́)و✧',
-  '迷失的标签页，由我来指引回家之路！',
-  '备注一下，下次秒找到 (ฅ´ω`ฅ)',
-  '收藏 = 传送锚点，随时召唤回来！',
-  '重复标签退散！去去去～(∩^o^)⊃━☆',
-  '按「/」聚焦搜索，快得像瞬间移动',
-  'F2 给标签起个可爱的名字吧 (｡•̀ᴗ-)✧',
-  '整组恢复，昨日的战场一键重开！',
-  '双击我头上的名字，可以改名哦 ✧',
-  '粘贴链接直接开新页，冲鸭～ᕕ( ᐛ )ᕗ',
-];
-
-let brandName = '一目';
-let brandEditing = false;
-let cycleTimer;
-let showTagline = false;
-let tagIdx = -1;
-
-function initBrand(s) {
-  applyBrand(s.brandName || '一目');
-  const b = $('#brand');
-  b.addEventListener('dblclick', startBrandEdit);
-  b.addEventListener('click', () => { cycleTick(true); startCycle(); });
-  b.addEventListener('mouseenter', () => clearInterval(cycleTimer));
-  b.addEventListener('mouseleave', startCycle);
-  startCycle();
+function initBrand(settings) {
+  applyBrand(settings.brandName);
+  $('#brand').addEventListener('dblclick', startBrandEdit);
 }
 
 function applyBrand(name) {
-  brandName = name;
-  document.title = name;
-  setBrandText(name, false);
-}
-
-function setBrandText(text, roll = true, plain = false) {
-  const b = $('#brand');
-  if (brandEditing) return;
-  if (roll) {
-    b.classList.remove('roll');
-    void b.offsetWidth; // 重置动画
-  }
-  b.textContent = text;
-  b.classList.toggle('plain', plain);
-  if (roll) b.classList.add('roll');
-}
-
-// 走马灯：自定义名与语录在“一目”那几个字的位置交替滑动，不额外占行
-async function cycleTick(forceTagline) {
-  if (brandEditing) return;
-  showTagline = forceTagline ? true : !showTagline;
-  if (!showTagline) {
-    setBrandText(brandName);
-    return;
-  }
-  tagIdx = (tagIdx + 1) % (TAGLINES.length + 1);
-  let text;
-  if (tagIdx === TAGLINES.length) {
-    try {
-      const tabs = await chrome.tabs.query({});
-      text = `${tabs.length} 个标签页尽在掌握 ✧`;
-    } catch {
-      text = TAGLINES[0];
-    }
-  } else {
-    text = TAGLINES[tagIdx];
-  }
-  setBrandText(text, true, true); // 语录：普通灰色
-}
-
-function startCycle() {
-  clearInterval(cycleTimer);
-  cycleTimer = setInterval(cycleTick, 5000);
+  document.title = name || defaultBrand;
+  $('#brand').textContent = document.title;
 }
 
 function startBrandEdit() {
   const brand = $('#brand');
-  if (brandEditing) return;
-  brandEditing = true;
-  clearInterval(cycleTimer);
+  if (brand.querySelector('input')) return;
+  const brandName = brand.textContent;
   const input = document.createElement('input');
   input.className = 'brand-input';
   input.maxLength = 12;
@@ -276,12 +207,15 @@ function startBrandEdit() {
   const commit = async () => {
     if (done) return;
     done = true;
-    brandEditing = false;
-    const v = input.value.trim() || '一目';
-    applyBrand(v);
-    startCycle();
-    await saveSettings({ brandName: v });
-    toast(`已改名「${v}」～今后请多指教 ✧`);
+    const name = input.value.trim();
+    applyBrand(name);
+    try {
+      await saveSettings({ brandName: name });
+      toast(`已改名「${name || defaultBrand}」`);
+    } catch {
+      applyBrand(brandName);
+      toast('保存失败，已恢复原名称');
+    }
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -289,9 +223,7 @@ function startBrandEdit() {
     if (e.key === 'Enter') commit();
     else if (e.key === 'Escape') {
       done = true;
-      brandEditing = false;
       applyBrand(brandName);
-      startCycle();
     }
   });
   input.addEventListener('blur', commit);
